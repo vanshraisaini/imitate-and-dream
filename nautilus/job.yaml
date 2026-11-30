@@ -19,12 +19,21 @@ spec:
                     operator: NotIn
                     values:
                       - k8s-chase-ci-07.calit2.optiputer.net
-                  # Request NVIDIA L4 specifically (verify the label value with:
-                  # kubectl get nodes -L nvidia.com/gpu.product | grep -i l4)
+                  # Mid-range Ampere-or-newer GPUs only. This job is small (frozen DINOv2
+                  # ViT-S, batch 64), so bigger cards (A40, A6000, L40/L40S, 4090, A100,
+                  # H100, ...) would sit mostly idle and trigger GPU-underuse warnings.
+                  # The image's torch is built for CUDA 13, which drops Pascal/Volta.
+                  # List the labels on the cluster with:
+                  #   kubectl get nodes -L nvidia.com/gpu.product
                   - key: nvidia.com/gpu.product
                     operator: In
                     values:
                       - NVIDIA-L4
+                      - NVIDIA-A10
+                      - NVIDIA-GeForce-RTX-3090
+                      - NVIDIA-RTX-A4000
+                      - NVIDIA-RTX-A5000
+                      - NVIDIA-RTX-4000-Ada-Generation
       containers:
         - name: imitate-policy-training
           image: vanshrai/imitate-and-dream:v0.1
@@ -40,7 +49,8 @@ spec:
                 --weight_decay=0.0001 \
                 --warmup_steps=1000 \
                 --ema_decay=0.995 \
-                --save_every=1000
+                --save_every=1000 \
+                --workers=4
           env:
             - name: WANDB_API_KEY
               valueFrom:

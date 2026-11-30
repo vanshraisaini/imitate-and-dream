@@ -38,8 +38,8 @@ import time
 import numpy as np
 import torch
 
-from models.world_model.latent_encoder import LatentEncoder, LatentEncoderConfig
-from models.world_model.progress_head import ProgressHead
+from models.world_model.latent_dynamics import load_dynamics_checkpoint
+from models.world_model.latent_encoder import load_encoder_checkpoint
 from scripts.imitation_policy.test_oracle_success import (
     DEVICE,
     EXECUTION_HORIZON,
@@ -70,23 +70,37 @@ SCORES = {
 
 # ------------------------------------------------------------------ models
 def load_encoder(path):
-    ckpt = torch.load(path, map_location=DEVICE, weights_only=False)
-    enc = LatentEncoder(LatentEncoderConfig(**ckpt["encoder_config"]))
-    missing, unexpected = enc.load_state_dict(ckpt["encoder"], strict=False)
-    missing = [k for k in missing if not k.startswith("tokenizer.")]  # DINOv2 reloads from torch.hub
-    if missing or unexpected:
-        raise RuntimeError(f"encoder checkpoint mismatch: missing {missing}, unexpected {unexpected}")
-    head = ProgressHead(ckpt["encoder_config"]["latent_dim"], ckpt["head_hidden"])
-    head.load_state_dict(ckpt["progress_head"])
-    return enc.to(DEVICE).eval(), head.to(DEVICE).eval()
+    enc, head, _, _ = load_encoder_checkpoint(path, DEVICE)
+    return enc, head
+
+
+@torch.no_grad()
+def encode_obs(encoder, obs_list):
+    """List of raw env observations -> latents (len(obs_list), d)."""
+    obs = [preprocess_observation(o) for o in obs_list]
+    batch = {k: torch.cat([o[k] for o in obs]) for k in obs[0]}
+    return encoder(batch)
 
 
 @torch.no_grad()
 def progress_of(encoder, head, obs_list):
     """List of raw env observations -> g(E(o)) as a numpy array (len(obs_list),)."""
-    obs = [preprocess_observation(o) for o in obs_list]
-    batch = {k: torch.cat([o[k] for o in obs]) for k in obs[0]}
-    return head.predict(encoder(batch)).float().cpu().numpy()
+    return head.predict(encode_obs(encoder, obs_list)).float().cpu().numpy()
+
+
+@torch.no_grad()
+def imagined_progress(encoder, world_model, obs, prev_obs, chunks):
+    """
+    g along the IMAGINED future of every candidate, per ensemble member.
+    Returns (K, M, H + 1) numpy: index 0 is g of the real current latent, 1..H the rollout.
+    """
+    dynamics, head = world_model
+    z_prev, z = encode_obs(encoder, [prev_obs, obs])
+    K = len(chunks)
+    actions = torch.as_tensor(chunks, dtype=torch.float32, device=z.device)
+    z_hat = dynamics.rollout(z.expand(K, -1), z_prev.expand(K, -1), actions)       # (M, K, H, d)
+    g = head.predict(torch.cat([z.expand(*z_hat.shape[:2], 1, -1), z_hat], dim=2))  # (M, K, H + 1)
+    return g.permute(1, 0, 2).float().cpu().numpy()
 
 
 @torch.no_grad()
@@ -200,11 +214,14 @@ def continue_policy(env, policy, obs, max_steps):
     return False
 
 
-def evaluate_decision(env, policy, encoder, head, obs, args, seed, replan):
+def evaluate_decision(env, policy, encoder, head, obs, args, seed, replan, prev_obs=None, world_model=None):
     """Branch K candidates at the current state. Returns (record, chunks)."""
     snap = snapshot(env)
     seed_torch(BASE_SEED + seed * 100003 + replan * 101)
     chunks = sample_chunks(policy, obs, args.k)
+    g_imag = None
+    if world_model is not None:
+        g_imag = imagined_progress(encoder, world_model, obs, obs if prev_obs is None else prev_obs, chunks)
 
     g_curves, chunk_success, outcomes = [], [], []
     for k, chunk in enumerate(chunks):
@@ -229,12 +246,15 @@ def evaluate_decision(env, policy, encoder, head, obs, args, seed, replan):
     restore(env, snap)
     rec = {"seed": seed, "replan": replan, "t": snap["timestep"], "k": args.k,
            "g": g_curves, "chunk_success": chunk_success, "success": outcomes}
+    if g_imag is not None:
+        rec["g_imag"] = g_imag.tolist()  # (K, M, H + 1)
     return rec, chunks
 
 
-def run_seed(env, policy, encoder, head, seed, args, done_keys, out_f, log):
+def run_seed(env, policy, encoder, head, seed, args, done_keys, out_f, log, world_model=None):
     """One trunk episode following the default candidate; branch at the requested replans."""
     obs = reset_env(env, seed)
+    prev_obs = obs  # the dynamics model sees zero velocity at the first frame
     seed_torch(BASE_SEED + seed)
     decisions = sorted(set(args.decision_replans))
     for replan in range(NUM_EVAL_STEPS):
@@ -242,7 +262,8 @@ def run_seed(env, policy, encoder, head, seed, args, done_keys, out_f, log):
             return
         if replan in decisions and (seed, replan) not in done_keys:
             t0 = time.time()
-            rec, chunks = evaluate_decision(env, policy, encoder, head, obs, args, seed, replan)
+            rec, chunks = evaluate_decision(env, policy, encoder, head, obs, args, seed, replan,
+                                            prev_obs, world_model)
             out_f.write(json.dumps(rec) + "\n")
             out_f.flush()
             p = np.mean(rec["success"], axis=1)
@@ -256,6 +277,7 @@ def run_seed(env, policy, encoder, head, seed, args, done_keys, out_f, log):
         obs_list, success = step_until(env, chunk[:EXECUTION_HORIZON], args.max_steps)
         if success or not obs_list:
             return  # nothing left to rank
+        prev_obs = obs_list[-2] if len(obs_list) > 1 else obs
         obs = obs_list[-1]
 
 
@@ -310,6 +332,13 @@ def cmd_run(args):
 
     policy = load_model(args.policy)
     encoder, head = load_encoder(args.encoder)
+    world_model = None
+    if args.dynamics:
+        dynamics, dyn_head, dyn_ckpt = load_dynamics_checkpoint(args.dynamics, DEVICE)
+        if os.path.abspath(dyn_ckpt["encoder_ckpt"]) != os.path.abspath(args.encoder):
+            raise SystemExit(f"--dynamics was trained on latents of {dyn_ckpt['encoder_ckpt']}, "
+                             f"but --encoder is {args.encoder}; pass the same encoder")
+        world_model = (dynamics, dyn_head)
     env = create_environment()
     out_path = os.path.join(args.out_dir, f"decisions_w{args.worker}.jsonl")
     try:
@@ -318,7 +347,7 @@ def cmd_run(args):
         with open(out_path, "a") as f:
             for seed in seeds:
                 run_seed(env, policy, encoder, head, seed, args, done_keys, f,
-                         lambda m: print(f"[w{args.worker}] {m}", flush=True))
+                         lambda m: print(f"[w{args.worker}] {m}", flush=True), world_model)
     finally:
         env.close()
 
@@ -370,6 +399,23 @@ def bootstrap_ci(vals, n=2000, seed=0):
     return np.percentile(boots, [2.5, 97.5])
 
 
+def candidate_scores(groups, G, lam):
+    """
+    {score name: per decision, a (K,) array of candidate scores}.
+    g_<v>:          g along the true future (what a perfect world model would give)
+    imag_<v> mu:    mean over ensemble members of g along the imagined future (lambda = 0)
+    imag_<v> mu-ls: mu - lam * sigma, the uncertainty-penalised score (report Eq. 8)
+    Imagined scores are included only if every record has them (run with --dynamics).
+    """
+    out = {f"g_{name}": [np.array([fn(c) for c in g]) for g in G] for name, fn in SCORES.items()}
+    if all("g_imag" in r for r in groups):
+        for name, fn in ("max", SCORES["max"]), ("exec", SCORES["exec"]):
+            per_member = [np.array([[fn(np.array(m)) for m in cand] for cand in r["g_imag"]]) for r in groups]
+            out[f"imag_{name} mu"] = [s.mean(1) for s in per_member]
+            out[f"imag_{name} mu-{lam:g}s"] = [s.mean(1) - lam * s.std(1) for s in per_member]
+    return out
+
+
 def cmd_analyze(args):
     recs = load_decisions(args.out_dir)
     if not recs:
@@ -391,26 +437,26 @@ def cmd_analyze(args):
     def row(name, vals, mask):
         v = vals[mask]
         lo, hi = bootstrap_ci(v) if len(v) > 1 else (np.nan, np.nan)
-        return f"  {name:<20} {v.mean():.3f}  [{lo:.3f}, {hi:.3f}]"
+        return f"  {name:<24} {v.mean():.3f}  [{lo:.3f}, {hi:.3f}]"
 
+    score_sets = candidate_scores(groups, G, args.lam)
     for title, mask in (("all decision points", np.ones(len(groups), bool)), ("rankable only", rankable)):
         if not mask.any():
             continue
         print(f"success rate, {title} (n={mask.sum()}), 95% CI bootstrap over decisions")
         print(row("default (K=1)", default, mask))
         print(row(f"random of K", rand, mask))
-        for name, fn in SCORES.items():
-            pick = np.array([p[np.argmax([fn(c) for c in g])] for p, g in zip(P, G)])
-            print(row(f"pick by g_{name}", pick, mask))
+        for name, S in score_sets.items():
+            pick = np.array([p[np.argmax(sc)] for p, sc in zip(P, S)])
+            print(row(f"pick by {name}", pick, mask))
         print(row("oracle of K", oracle, mask))
         print()
 
     print("ranking quality on rankable decisions")
-    print(f"  {'score':<10} {'spearman':>9} {'pair acc':>9} {'pooled AUROC':>13} {'centered AUROC':>15}")
-    for name, fn in SCORES.items():
+    print(f"  {'score':<18} {'spearman':>9} {'pair acc':>9} {'pooled AUROC':>13} {'centered AUROC':>15}")
+    for name, S in score_sets.items():
         rhos, agree, total, s_all, s_cent, y_all = [], 0.0, 0, [], [], []
-        for p, g, rk in zip(P, G, rankable):
-            s = np.array([fn(c) for c in g])
+        for p, s, rk in zip(P, S, rankable):
             s_all += s.tolist()
             s_cent += (s - s.mean()).tolist()  # removes "this state is easy/hard" from the score
             y_all += (p > 0.5).tolist()
@@ -420,7 +466,7 @@ def cmd_analyze(args):
                     rhos.append(rho)
                 a, t = pairwise_accuracy(s, p)
                 agree, total = agree + a, total + t
-        print(f"  g_{name:<8} {np.mean(rhos) if rhos else np.nan:>9.3f} "
+        print(f"  {name:<18} {np.mean(rhos) if rhos else np.nan:>9.3f} "
               f"{agree / total if total else np.nan:>9.3f} {auroc(s_all, y_all):>13.3f} "
               f"{auroc(s_cent, y_all):>15.3f}")
     print("  (chance level: spearman 0, pair acc 0.5, AUROC 0.5; pooled AUROC mixes in "
@@ -444,6 +490,8 @@ def parse_args():
     p = sub.add_parser("run")
     p.add_argument("--policy", default=POLICY_CKPT)
     p.add_argument("--encoder", default=ENCODER_CKPT)
+    p.add_argument("--dynamics", default=None,
+                   help="train_dynamics.py checkpoint: also score candidates on IMAGINED futures (g_imag)")
     p.add_argument("--num-seeds", type=int, default=20)
     p.add_argument("--seed-filter", choices=["all", "mixed", "not-perfect"], default="all",
                    help="restrict to seeds by their pass@K per-seed success rate")
@@ -461,6 +509,7 @@ def parse_args():
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser("analyze")
+    p.add_argument("--lam", type=float, default=1.0, help="uncertainty penalty for imagined scores")
     p.set_defaults(fn=cmd_analyze)
     return ap.parse_args()
 

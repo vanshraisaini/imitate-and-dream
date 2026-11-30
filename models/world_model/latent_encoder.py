@@ -75,3 +75,25 @@ class LatentEncoder(nn.Module):
 
     def trainable_parameters(self):
         return [p for p in self.parameters() if p.requires_grad]
+
+def load_encoder_checkpoint(path, device="cpu"):
+    """
+    Rebuild the encoder and its heads from a train_wm_encoder.py checkpoint.
+    Returns (encoder, progress_head, aux_head, ckpt), all in eval mode on `device`.
+    DINOv2 is not stored in the checkpoint; it reloads from torch.hub.
+    """
+    from models.world_model.aux_head import AuxStateHead
+    from models.world_model.progress_head import ProgressHead
+
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    enc = LatentEncoder(LatentEncoderConfig(**ckpt["encoder_config"]))
+    missing, unexpected = enc.load_state_dict(ckpt["encoder"], strict=False)
+    missing = [k for k in missing if not k.startswith("tokenizer.")]
+    if missing or unexpected:
+        raise RuntimeError(f"encoder checkpoint mismatch: missing {missing}, unexpected {unexpected}")
+    latent_dim, hidden = ckpt["encoder_config"]["latent_dim"], ckpt["head_hidden"]
+    prog = ProgressHead(latent_dim, hidden)
+    prog.load_state_dict(ckpt["progress_head"])
+    aux = AuxStateHead(latent_dim, hidden)
+    aux.load_state_dict(ckpt["aux_head"])
+    return enc.to(device).eval(), prog.to(device).eval(), aux.to(device).eval(), ckpt

@@ -80,6 +80,28 @@ def split_episodes(sources, val_frac, seed=0):
     return train, val
 
 
+def kind_balanced_weights(kind, demo_frac, policy_frac=0.0):
+    """
+    Per-item weights for a WeightedRandomSampler so that a fraction demo_frac of the drawn
+    items are demonstrations, policy_frac are policy rollouts and the rest random-action
+    items, regardless of how many items each group has. Fractions of kinds that are absent
+    are redistributed proportionally over the kinds that are present.
+
+    kind: (N,) int64 index into EPISODE_KINDS.
+    """
+    fracs = {"demo": demo_frac, "policy": policy_frac, "random": 1.0 - demo_frac - policy_frac}
+    if any(f < 0 or f > 1 for f in fracs.values()):
+        raise ValueError(f"fractions must be in [0, 1] and sum to at most 1, got {fracs}")
+    counts = {k: int((kind == i).sum()) for k, i in KIND_INDEX.items() if (kind == i).any()}
+    total = sum(fracs[k] for k in counts)
+    if total <= 0:
+        raise ValueError(f"all present kinds {list(counts)} have sampling fraction 0")
+    w = torch.zeros(len(kind), dtype=torch.double)
+    for k, n in counts.items():
+        w[kind == KIND_INDEX[k]] = fracs[k] / total / n
+    return w
+
+
 class EncoderWMDataset(Dataset):
     def __init__(self, sources, episodes=None):
         """
@@ -175,23 +197,8 @@ class EncoderWMDataset(Dataset):
         return {k: int((self.kind == i).sum()) for k, i in KIND_INDEX.items() if (self.kind == i).any()}
 
     def sample_weights(self, demo_frac, policy_frac=0.0):
-        """
-        Per-frame weights for a WeightedRandomSampler so that a fraction demo_frac of the drawn
-        frames are demonstrations, policy_frac are policy rollouts and the rest random-action
-        frames, regardless of how many frames each group has. Fractions of kinds that are absent
-        are redistributed proportionally over the kinds that are present.
-        """
-        fracs = {"demo": demo_frac, "policy": policy_frac, "random": 1.0 - demo_frac - policy_frac}
-        if any(f < 0 or f > 1 for f in fracs.values()):
-            raise ValueError(f"fractions must be in [0, 1] and sum to at most 1, got {fracs}")
-        counts = self.kind_counts()
-        total = sum(fracs[k] for k in counts)
-        if total <= 0:
-            raise ValueError(f"all present kinds {list(counts)} have sampling fraction 0")
-        w = torch.zeros(len(self), dtype=torch.double)
-        for k, n in counts.items():
-            w[self.kind == KIND_INDEX[k]] = fracs[k] / total / n
-        return w
+        """Per-frame sampling weights, see kind_balanced_weights."""
+        return kind_balanced_weights(self.kind, demo_frac, policy_frac)
 
     def close(self):
         for f in self.files:
