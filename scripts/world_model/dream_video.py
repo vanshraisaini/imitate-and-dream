@@ -9,7 +9,9 @@ Each video has one column per camera and three rows:
     dreamed   Decoder(z_hat_t), ensemble mean       what the dynamics model predicts
 
 decoded vs dreamed isolates the dynamics error; real vs decoded is what the encoder throws away.
-With --members, one extra row per ensemble member shows where the members disagree.
+With --members, every ensemble member is decoded too, shown side by side with the others
+(--layout columns: real | decoded | mean | member 0 .. M-1, one row per camera), each labelled
+with its own PSNR against the decoded frame, to see where and when the members disagree.
 
 The rollout starts from the real latent at --start and is re-grounded on the real latent every
 --reground steps (default: the dynamics' training horizon, i.e. one policy chunk, as at decision
@@ -57,7 +59,10 @@ def parse_args():
     ap.add_argument("--length", type=int, default=None, help="steps to dream (default: to the episode end)")
     ap.add_argument("--reground", type=int, default=None,
                     help="re-ground on the real latent every N steps (default: dynamics horizon, 0 = never)")
-    ap.add_argument("--members", action="store_true", help="add one row per ensemble member")
+    ap.add_argument("--members", action="store_true", help="also decode every ensemble member")
+    ap.add_argument("--layout", choices=["auto", "rows", "columns"], default="auto",
+                    help="rows: one row per source; columns: one column per source, one row per camera "
+                         "(auto: columns with --members, else rows)")
     ap.add_argument("--scale", type=int, default=3, help="pixel upscaling of the 84x84 frames")
     ap.add_argument("--fps", type=int, default=20)
     ap.add_argument("--out-dir", default="videos/dreams")
@@ -140,6 +145,35 @@ def compose(rows, header, grounded, scale):
     return np.pad(frame, ((0, -h % 16), (0, -w % 16), (0, 0)))
 
 
+def compose_columns(cols, header, grounded, scale, cam_names=CAMERAS):
+    """
+    cols: [(label, (cams, 3, H, W) uint8, is_dream)] -> one RGB frame with one column per source and
+    one row per camera, padded to a multiple of 16. Dream columns get a gold border on grounding frames.
+    """
+    col_imgs = []
+    for _, imgs, is_dream in cols:
+        tiles = [to_hwc(c, scale) for c in imgs]
+        if grounded and is_dream:
+            tiles = [cv2.rectangle(t.copy(), (0, 0), (t.shape[1] - 1, t.shape[0] - 1), (255, 200, 0), 3)
+                     for t in tiles]
+        col_imgs.append(np.concatenate(tiles, axis=0))
+    tile_h, tile_w = col_imgs[0].shape[0] // len(cam_names), col_imgs[0].shape[1]
+    sep = np.zeros((col_imgs[0].shape[0], 2, 3), np.uint8)
+    body = np.concatenate([x for c in col_imgs for x in (c, sep)][:-1], axis=1)
+    side = np.concatenate([label(tile_h, n) for n in cam_names], axis=0)
+    body = np.concatenate([side, body], axis=1)
+
+    names = np.zeros((HEADER_H, body.shape[1], 3), np.uint8)
+    for j, (text, _, _) in enumerate(cols):
+        x = LABEL_W + j * (tile_w + 2) + 4
+        cv2.putText(names, text, (x, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+    top = np.zeros((HEADER_H, body.shape[1], 3), np.uint8)
+    cv2.putText(top, header, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+    frame = np.concatenate([top, names, body], axis=0)
+    h, w = frame.shape[:2]
+    return np.pad(frame, ((0, -h % 16), (0, -w % 16), (0, 0)))
+
+
 def render_episode(args, cache, e, decoder, dynamics, reground, device):
     info = cache["episodes"][e]
     lo, hi = int(cache["z_offsets"][e]), int(cache["z_offsets"][e + 1])
@@ -168,19 +202,32 @@ def render_episode(args, cache, e, decoder, dynamics, reground, device):
         "latent_mse": ((z_mean - z_true) ** 2).mean(-1).cpu().tolist(),
         "sigma": z_hat.std(0).mean(-1).cpu().tolist(),
     }
+    if members is not None:
+        stats["psnr_member_vs_recon"] = psnr(f32(members), f32(recon)[None]).mean(-1).tolist()   # (M, L + 1)
+        stats["latent_mse_member"] = ((z_hat - z_true) ** 2).mean(-1).cpu().tolist()
+
+    layout = args.layout if args.layout != "auto" else ("columns" if members is not None else "rows")
 
     frames = []
     for i in range(length + 1):
-        rows = [("real", real[i]), ("decoded", recon[i]), ("dreamed", dreamed[i])]
-        if members is not None:
-            rows += [(f"member {m}", members[m, i]) for m in range(len(members))]
         h = int(since[i])
         header = (f"{info['kind']} {info['name']}  t={args.start + i}  "
                   f"h={h}{'/' + str(reground) if reground else ''}  sigma={stats['sigma'][i]:.3f}  "
                   f"PSNR dream vs decoded {stats['psnr_dream_vs_recon'][i]:.1f} dB")
-        frames.append(compose(rows, header, grounded=(h == 0), scale=args.scale))
+        if layout == "columns":
+            cols = [("real", real[i], False), ("decoded", recon[i], False),
+                    (f"mean {stats['psnr_dream_vs_recon'][i]:.1f}dB", dreamed[i], True)]
+            if members is not None:
+                cols += [(f"m{m} {stats['psnr_member_vs_recon'][m][i]:.1f}dB", members[m, i], True)
+                         for m in range(len(members))]
+            frames.append(compose_columns(cols, header, grounded=(h == 0), scale=args.scale))
+        else:
+            rows = [("real", real[i]), ("decoded", recon[i]), ("dreamed", dreamed[i])]
+            if members is not None:
+                rows += [(f"member {m}", members[m, i]) for m in range(len(members))]
+            frames.append(compose(rows, header, grounded=(h == 0), scale=args.scale))
 
-    stem = f"{info['kind']}_{info['name']}_s{args.start}_rg{reground}"
+    stem = f"{info['kind']}_{info['name']}_s{args.start}_rg{reground}{'_members' if members is not None else ''}"
     os.makedirs(args.out_dir, exist_ok=True)
     video = os.path.join(args.out_dir, f"{stem}.mp4")
     imageio.mimsave(video, frames, fps=args.fps, macro_block_size=1)

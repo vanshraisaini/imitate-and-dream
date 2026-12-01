@@ -45,7 +45,11 @@ One column per camera (agent view, wrist), and three rows:
 - **real vs decoded** is information the encoder discards. The dynamics model is not to blame for it.
 - **decoded vs dreamed** is the dynamics error. Look for the gripper lagging, the nut staying put
   when it should move, or the scene drifting late in a chunk.
-- `--members` adds a row per ensemble member. Where the members disagree, `σ` should be high.
+- `--members` also decodes every ensemble member and switches to a side-by-side layout: one
+  column each for real, decoded, the ensemble mean and members 0 to M-1, and one row per camera.
+  Each dream column is labelled with its PSNR against the decoded frame, so you can see which
+  member drifts and when. Where the members disagree, `σ` should be high. `--layout rows` keeps
+  the stacked layout, and `--scale 2` keeps the wide video a manageable size.
 
 The header shows the step, `h` (steps since the dream was last grounded on a real latent), `σ`,
 and the PSNR of dreamed against decoded. A gold border on the dreamed row marks a grounding frame.

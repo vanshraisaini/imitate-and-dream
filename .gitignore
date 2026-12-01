@@ -12,3 +12,4 @@ datasets/**/*.part
 results/
 **.pdf
 wandb/
+presentation/

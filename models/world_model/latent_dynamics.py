@@ -42,6 +42,33 @@ class EnsembleLinear(nn.Module):
         return torch.baddbmm(self.bias, x, self.weight)
 
 
+class EnsembleLayerNorm(nn.Module):
+    """LayerNorm over the last dim with a separate gain and bias per member: (M, B, d) -> (M, B, d)."""
+
+    def __init__(self, m, d, eps=1e-5):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(m, 1, d))
+        self.bias = nn.Parameter(torch.zeros(m, 1, d))
+
+    def forward(self, x):
+        x = nn.functional.layer_norm(x, x.shape[-1:], eps=self.eps)
+        return x * self.weight + self.bias
+
+
+def _upgrade_shared_layernorm(state_dict, model):
+    """
+    Checkpoints from before EnsembleLayerNorm stored one LayerNorm gain/bias of shape (d,) shared by
+    all members. Copy it to every member so old checkpoints load (and behave exactly as before).
+    """
+    own = model.state_dict()
+    out = dict(state_dict)
+    for k, v in state_dict.items():
+        if k in own and v.dim() == 1 and own[k].dim() == 3:
+            out[k] = v.view(1, 1, -1).expand_as(own[k]).clone()
+    return out
+
+
 class LatentDynamicsEnsemble(nn.Module):
     def __init__(self, cfg: DynamicsConfig = DynamicsConfig()):
         super().__init__()
@@ -51,7 +78,7 @@ class LatentDynamicsEnsemble(nn.Module):
         dims = [2 * d + cfg.action_dim] + [h] * cfg.num_layers
         layers = []
         for d_in, d_out in zip(dims[:-1], dims[1:]):
-            layers += [EnsembleLinear(m, d_in, d_out), nn.LayerNorm(d_out), nn.SiLU()]
+            layers += [EnsembleLinear(m, d_in, d_out), EnsembleLayerNorm(m, d_out), nn.SiLU()]
         self.trunk = nn.Sequential(*layers)
         self.out = EnsembleLinear(m, h, d)
         nn.init.zeros_(self.out.weight)
@@ -117,7 +144,7 @@ def load_dynamics_checkpoint(path, device="cpu"):
 
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
     model = LatentDynamicsEnsemble(DynamicsConfig(**ckpt["dynamics_config"]))
-    model.load_state_dict(ckpt["dynamics"])
+    model.load_state_dict(_upgrade_shared_layernorm(ckpt["dynamics"], model))
     head = ProgressHead(ckpt["dynamics_config"]["latent_dim"], ckpt["head_hidden"])
     head.load_state_dict(ckpt["progress_head"])
     return model.to(device).eval(), head.to(device).eval(), ckpt

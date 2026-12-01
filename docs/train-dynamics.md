@@ -23,7 +23,7 @@ python -m scripts.world_model.cache_latents \
 
 # 2. train the ensemble
 python -m scripts.world_model.train_dynamics \
-    --latents datasets/latents/square_wm_encoder_best.pt --epochs 50
+    --latents datasets/latents/square_wm_encoder_best.pt --epochs 15
 
 # 3. score candidates on imagined futures next to the true ones
 python -m scripts.world_model.true_future_ranking --out-dir results/tfr_dynamics run \
@@ -46,7 +46,10 @@ with a different one.
   `z_{t+1} .. z_{t+H}`. Windows never cross episode boundaries. Batches are balanced by
   `--demo_frac` and `--policy_frac`, with random-action windows making up the rest.
 - **Model:** each member predicts `z_{t+1} = z_t + f(z_t, z_t - z_{t-1}, a_t)`. The output layer
-  starts at zero, so an untrained model predicts "z does not change".
+  starts at zero, so an untrained model predicts "z does not change". Members share no
+  parameters: each has its own linear layers and its own LayerNorm gain and bias
+  (`EnsembleLayerNorm`). Checkpoints from before this change stored one LayerNorm shared by all
+  members; `load_dynamics_checkpoint` copies it to every member, so they still load unchanged.
 - **Multi-step loss (Eq. 3):** the model rolls out all H steps, feeding its own predictions back
   in, and the error is discounted by `--gamma` per step. Training on its own predictions is
   what keeps imagined latents close to real ones over the chunk.
@@ -67,7 +70,7 @@ with a different one.
 | `--gamma` | 0.95 | Per-step discount of the rollout error |
 | `--lambda_prog` | 1.0 | Progress-head loss weight (0 = keep the encoder's head) |
 | `--demo_frac` / `--policy_frac` | 0.4 / 0.4 | Share of each data kind in a batch |
-| `--epochs` / `--batch_size` / `--lr` | 50 / 256 / 3e-4 | |
+| `--epochs` / `--batch_size` / `--lr` | 50 / 256 / 3e-4 | 15 epochs is enough on Square: val loss is flat from epoch 6 and rises after ~20 |
 | `--out` | `checkpoints/world_model/dynamics.pt` | Also writes `<out>_best.pt` (lowest val loss) |
 
 ## Metrics

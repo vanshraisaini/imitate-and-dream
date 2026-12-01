@@ -89,3 +89,37 @@ def test_learns_simple_dynamics():
     with torch.no_grad():
         end, _ = consistency_loss(model.rollout(z, z, a), target)
     assert end < 0.2 * start
+
+
+def test_layernorm_is_per_member():
+    from models.world_model.latent_dynamics import EnsembleLayerNorm
+    model = LatentDynamicsEnsemble(DynamicsConfig(latent_dim=D, action_dim=A, ensemble_size=3, hidden_dim=16))
+    norms = [m for m in model.trunk if isinstance(m, EnsembleLayerNorm)]
+    assert len(norms) == model.cfg.num_layers
+    assert norms[0].weight.shape == (3, 1, 16)
+    # changing member 1's gain changes only member 1's prediction
+    torch.nn.init.normal_(model.out.weight)  # non-zero output layer, so the trunk matters
+    z, a = torch.randn(4, D), torch.randn(4, 1, A)
+    before = model.rollout(z, z, a)
+    with torch.no_grad():
+        norms[0].weight[1] += 1.0
+    after = model.rollout(z, z, a)
+    assert torch.allclose(before[0], after[0]) and torch.allclose(before[2], after[2])
+    assert not torch.allclose(before[1], after[1])
+
+
+def test_old_shared_layernorm_checkpoint_loads(tmp_path):
+    """Checkpoints with one (d,) LayerNorm gain/bias shared by all members load with it copied to each."""
+    from models.world_model.latent_dynamics import load_dynamics_checkpoint
+    from models.world_model.progress_head import ProgressHead
+    model = LatentDynamicsEnsemble(DynamicsConfig(latent_dim=D, action_dim=A, ensemble_size=3, hidden_dim=16))
+    sd = model.state_dict()
+    gain = torch.rand(16)
+    for i in (1, 4, 7):                       # the LayerNorms in the trunk
+        sd[f"trunk.{i}.weight"], sd[f"trunk.{i}.bias"] = gain, torch.zeros(16)
+    path = tmp_path / "old.pt"
+    torch.save({"dynamics": sd, "dynamics_config": model.config_dict(), "head_hidden": 8,
+                "progress_head": ProgressHead(D, 8).state_dict()}, path)
+    loaded, _, _ = load_dynamics_checkpoint(path)
+    for i in (1, 4, 7):
+        assert torch.equal(loaded.trunk[i].weight[:, 0], gain.expand(3, 16))
