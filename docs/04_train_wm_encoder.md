@@ -7,7 +7,7 @@ reconstruction decoder and no EMA target.
 
 ## Prerequisites
 
-- The environment from [local-setup.md](local-setup.md).
+- The environment from [00_local_setup.md](00_local_setup.md).
 - Demonstrations: `datasets/square_image_v15.hdf5`.
 - Random-action episodes in the same environment, which must include the `object` key:
 

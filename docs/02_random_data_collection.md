@@ -119,7 +119,7 @@ Focused tests cover mutable observation buffers, action preservation and bounds,
 seeded action sampling, simulator termination versus collection limits, invalid
 inputs, overwrite refusal, and interrupted-file behavior. Actual simulator smoke
 collections and the verification report are documented in
-[the validation summary](random-data-validation.md).
+[the validation summary](03_random_data_validation.md).
 
 Independent uniform actions are a baseline exploration policy. Producing this
 dataset does not establish improved world-model coverage or prediction quality;

@@ -9,7 +9,7 @@ world model is in a form you can look at.
 ## What to expect
 
 The encoder is trained only on the aux state and progress losses (see
-[train-wm-encoder.md](train-wm-encoder.md)), so `z` keeps what those need: the nut, the gripper
+[04_train_wm_encoder.md](04_train_wm_encoder.md)), so `z` keeps what those need: the nut, the gripper
 and the arm pose. It drops textures and fine detail. Decoded frames are blurry but should place
 the nut and gripper correctly. Something missing from the decoded frames is missing from `z`, so
 the dynamics model cannot predict it either.

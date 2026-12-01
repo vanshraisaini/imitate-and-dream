@@ -6,9 +6,9 @@ an observation to a chunk of 16 future actions.
 
 ## Prerequisites
 
-- The environment from [local-setup.md](local-setup.md).
+- The environment from [00_local_setup.md](00_local_setup.md).
 - An image dataset, e.g. `datasets/square_image_v15.hdf5` or `datasets/lift_image_v15.hdf5`
-  (see [local-setup.md](local-setup.md) and `datasets/README.md`).
+  (see [00_local_setup.md](00_local_setup.md) and `datasets/README.md`).
 
 ## Run
 

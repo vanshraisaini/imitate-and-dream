@@ -10,7 +10,7 @@ vectors instead of images and takes about 40 s per epoch on a laptop RTX 5060.
 
 ## Prerequisites
 
-- A trained encoder checkpoint from [train-wm-encoder.md](train-wm-encoder.md).
+- A trained encoder checkpoint from [04_train_wm_encoder.md](04_train_wm_encoder.md).
 - The datasets that encoder was trained on (demonstrations, random-action data, policy rollouts).
 
 ## Run

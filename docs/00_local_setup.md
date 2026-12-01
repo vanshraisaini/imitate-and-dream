@@ -100,7 +100,7 @@ repo-pinned 1.5.2. This difference is recorded, not treated as exact simulator
 version equivalence. `--done_mode 2` marks success or the final transition as done;
 these demonstration labels are not separate termination/truncation labels.
 
-Follow [random collection instructions](random-data-collection.md) to collect
+Follow [random collection instructions](02_random_data_collection.md) to collect
 additional transitions using this environment reference. For a short check:
 
 ```bash
@@ -111,11 +111,11 @@ python -m scripts.datasets.collect_random_data \
   --episodes 2 --steps-per-episode 16 --seed 42
 ```
 
-The [validation summary](random-data-validation.md) records the actual simulator
+The [validation summary](03_random_data_validation.md) records the actual simulator
 checks and initial random-data collection. Generated HDF5 files, local logs,
 package inventories, detailed reports and previews stay outside Git.
 
 ## Next steps
 
-- [Train the flow-matching policy](train-flow-policy.md)
-- [Train the world-model encoder](train-wm-encoder.md)
+- [Train the flow-matching policy](01_train_flow_policy.md)
+- [Train the world-model encoder](04_train_wm_encoder.md)

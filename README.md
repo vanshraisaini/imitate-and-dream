@@ -32,12 +32,17 @@ Rollouts of the trained flow-matching policy (agent view | wrist view).
 
 ## Documentation
 
-- [Local setup](docs/local-setup.md): virtual environment, rendering, and preparing the demonstration datasets
-- [Train the flow-matching policy](docs/train-flow-policy.md): training, metrics, and evaluating in simulation
-- [Train the world-model encoder](docs/train-wm-encoder.md): data, losses, and which metrics to watch
-- [Train the latent dynamics ensemble](docs/train-dynamics.md): caching latents, multi-step training, and its metrics
-- [Random-action data collection](docs/random-data-collection.md): collector usage and the HDF5 layout
-- [Random-data validation](docs/random-data-validation.md): simulator checks for the collected data
+Read them in this order:
+
+0. [Local setup](docs/00_local_setup.md): virtual environment, rendering, and preparing the demonstration datasets
+1. [Train the flow-matching policy](docs/01_train_flow_policy.md): training, metrics, and evaluating in simulation
+2. [Random-action data collection](docs/02_random_data_collection.md): collector usage and the HDF5 layout
+3. [Random-data validation](docs/03_random_data_validation.md): simulator checks for the collected data
+4. [Train the world-model encoder](docs/04_train_wm_encoder.md): data, losses, and which metrics to watch
+5. [Train the latent dynamics ensemble](docs/05_train_dynamics.md): caching latents, multi-step training, and its metrics
+6. [Latent decoder and dream videos](docs/06_train_decoder.md): decoding latents to images to inspect the world model
+7. [Closed-loop ranking](docs/07_closed_loop_ranking.md): the full method end to end, and how to read its results
+
 - [Datasets](datasets/README.md): where the datasets come from and how they are prepared
 
 ## Repository layout
