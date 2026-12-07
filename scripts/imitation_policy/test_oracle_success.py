@@ -308,6 +308,8 @@ def cmd_analyze(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--checkpoint", default=CHECKPOINT_NAME, help="policy checkpoint to evaluate")
+    parser.add_argument("--out-dir", default=OUT_DIR, help="where episodes and the plot are written / read")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_run = sub.add_parser("run")
@@ -321,4 +323,5 @@ if __name__ == "__main__":
     p_an.set_defaults(fn=cmd_analyze)
 
     args = parser.parse_args()
+    CHECKPOINT_NAME, OUT_DIR = args.checkpoint, args.out_dir   # module globals read by cmd_run / cmd_analyze
     args.fn(args)

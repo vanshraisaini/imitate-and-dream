@@ -25,8 +25,19 @@ python -m scripts.world_model.closed_loop_ranking analyze
 The dynamics checkpoint names its encoder, so only one model path is needed. The progress head
 used for scoring is the one stored in the dynamics checkpoint (fine-tuned on imagined latents).
 
-Shard across processes with `--worker w --num-workers N`. Each worker needs about 1.4 GB of GPU
-memory, so 3 workers fit on an 8 GB laptop GPU. Finished episodes are skipped, so an interrupted
+Or shard over workers and analyze in one go with the wrapper (everything after `--` goes to `run`;
+logs land in `OUT_DIR/log_w*.txt`):
+
+```bash
+./scripts/world_model/closed_loop_ranking.sh results/closed_loop_ranking_dinov2_mixed 3 -- \
+    --policy checkpoints/imitation_policy/dino_v2_fm_nut_assembly_policy.pt \
+    --seed-filter mixed --pass-at-k-dir results/pass_at_k_dinov2 --num-seeds 100 --runs 4 --lams 0 --random
+```
+
+With `--seed-filter mixed`, point `--pass-at-k-dir` at the pass@K results of the same policy.
+
+Shard across processes with `--worker w --num-workers N`. Each worker needs about 1.4 GB of GPU (2.6 GB with the DINOv2 policy)
+memory; 3 workers either way fit on an 8 GB laptop GPU. Finished episodes are skipped, so an interrupted
 run resumes where it stopped.
 
 ## Methods
