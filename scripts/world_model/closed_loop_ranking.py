@@ -84,6 +84,19 @@ def choose(g_imag, lam, tau=None, score="max"):
     }
 
 
+def load_value_head(path, dyn_ckpt, device):
+    """The train_value.py critic, checked against the dynamics checkpoint it was trained with."""
+    from models.world_model.progress_head import ProgressHead
+
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    if os.path.abspath(ckpt["encoder_ckpt"]) != os.path.abspath(dyn_ckpt["encoder_ckpt"]):
+        raise SystemExit(f"{path} was trained on latents of {ckpt['encoder_ckpt']}, "
+                         f"but the dynamics model uses {dyn_ckpt['encoder_ckpt']}")
+    head = ProgressHead(ckpt["latent_dim"], ckpt["hidden_dim"])
+    head.load_state_dict(ckpt["value_head"])
+    return head.to(device).eval()
+
+
 # ------------------------------------------------------------------ episodes
 def method_names(lams, random=False):
     return ["default"] + [f"rank_l{lam:g}" for lam in lams] + (["random"] if random else [])
@@ -161,6 +174,8 @@ def cmd_run(args):
     policy = load_model(args.policy)
     dynamics, head, ckpt = load_dynamics_checkpoint(args.dynamics, DEVICE)
     encoder, _ = load_encoder(ckpt["encoder_ckpt"])   # the encoder the dynamics was trained on
+    if args.value:
+        head = load_value_head(args.value, ckpt, DEVICE)   # score with V(z_hat) instead of the progress head
     world_model = (dynamics, head)
     env = create_environment()
     out_path = os.path.join(args.out_dir, f"episodes_w{args.worker}.jsonl")
@@ -171,6 +186,8 @@ def cmd_run(args):
                 t0 = time.time()
                 rec = run_episode(env, policy, encoder, world_model, seed, run, method, args)
                 rec["dynamics"] = os.path.abspath(args.dynamics)
+                if args.value:
+                    rec["value"] = os.path.abspath(args.value)
                 f.write(json.dumps(rec) + "\n")
                 f.flush()
                 ms = np.mean([d["ms"] for d in rec["decisions"]]) if rec["decisions"] else 0
@@ -239,6 +256,9 @@ def parse_args():
     p.add_argument("--policy", default=POLICY_CKPT)
     p.add_argument("--dynamics", default="checkpoints/world_model/dynamics_v2.pt",
                    help="train_dynamics.py checkpoint; its encoder and progress head are used too")
+    p.add_argument("--value", default=None,
+                   help="train_value.py checkpoint: rank by the critic V(z_hat) instead of the progress head "
+                        "(use with --score final or exec; it must come from the same --dynamics)")
     p.add_argument("--k", type=int, default=8, help="candidates per decision")
     p.add_argument("--lams", type=float, nargs="+", default=[0.0, 1.0], help="one ranking method per value")
     p.add_argument("--random", action="store_true", help="also run the random-pick control")
