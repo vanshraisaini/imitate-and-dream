@@ -52,11 +52,11 @@
     <text x="625" y="150" font-size="12.5">ensemble of M</text>
     <text x="625" y="164" font-size="12.5">residual MLPs</text>
 
-    <text x="880" y="132" font-size="15" font-weight="bold">Progress head</text>
-    <text x="880" y="153" font-size="12.5">g(z) per member</text>
+    <text x="880" y="132" font-size="15" font-weight="bold">Value critic</text>
+    <text x="880" y="153" font-size="12.5">V(ẑ) per member</text>
 
     <text x="1080" y="130" font-size="15" font-weight="bold">Score μ − λσ</text>
-    <text x="1080" y="150" font-size="12.5">pick best chunk</text>
-    <text x="1080" y="164" font-size="12.5">or fall back</text>
+    <text x="1080" y="150" font-size="12.5">execute 8 actions</text>
+    <text x="1080" y="164" font-size="12.5">of the best chunk</text>
   </g>
 </svg>
