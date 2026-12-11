@@ -39,13 +39,6 @@ Brackets are 95% bootstrap confidence intervals.
 
 ![Closed-loop success of both policies with 95% confidence intervals](assets/results_success.png)
 
-- Ranking removes about 60% of the DINOv2 policy's failures, runs in real time (45 ms per decision against a
-  400 ms replanning interval), and also solves episodes faster (median 131 vs 143 steps).
-- A random pick among the same 8 samples does not help: it saves 35 episodes but breaks 46. The ranker saves 40
-  and breaks 10, so most of its value comes from rejecting bad samples.
-- On the weaker ViT-from-scratch policy, ranking improves success from 53.0% to 66.3% (+13.3 [+7, +20]).
-- Ablations: K = 16 performs the same as K = 8 (−0.7 [−4.3, +3.0]) at 1.6× the cost, and penalizing
-  uncertainty (λ > 0) does not help significantly.
 
 Same start state and policy noise. The policy alone holds the nut but never seats it and times out at 800 steps;
 with ranking (progress head, λ = 1) the robot picks different chunks from the same samples and succeeds at step 172:
